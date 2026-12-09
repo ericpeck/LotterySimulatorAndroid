@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -504,7 +505,7 @@ fun LiveRunScreen(
                 Text("×", color = Ink, style = ScreenTitle)
             }
             Text(
-                if (watchMode) "Watch a single draw" else "Live simulation",
+                if (watchMode) "Watch a single draw" else "Live Simulation",
                 color = Ink,
                 style = ScreenTitle,
                 modifier = Modifier.weight(1f),
@@ -514,16 +515,16 @@ fun LiveRunScreen(
             Column(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Surface)
-                    .border(1.dp, Border, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .border(1.dp, Border, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             ) {
-                Text("Jackpot", color = InkMuted, style = Caption)
+                Text("Jackpot", color = InkSecondary, style = Meta)
                 Text(
                     formatExactDollars(stats.currentJackpot),
                     color = Accent,
-                    style = MetaLabel,
+                    style = StatNumber.copy(fontSize = 20.sp),
                     maxLines = 1,
                     softWrap = false,
                 )

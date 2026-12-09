@@ -1,4 +1,10 @@
+<p align="center">
+  <img src="docs/images/feature-graphic.png" alt="EP Lottery Simulator: play a lifetime of tickets in seconds" width="720">
+</p>
+
 # EP Lottery Simulator
+
+<img src="docs/images/app-icon.png" alt="EP Lottery Simulator app icon: a glass lottery drum" width="96" align="right">
 
 An Android app that simulates California's draw games, **Powerball**, **Mega Millions** and **SuperLotto Plus**, so you can see what really happens to your money if you play the lottery. Build a ticket, run it for a single draw, a set number of years, or until it hits the jackpot, then look at what it cost, what it paid back and how long it took.
 

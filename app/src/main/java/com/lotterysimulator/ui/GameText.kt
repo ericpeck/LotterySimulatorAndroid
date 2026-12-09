@@ -23,6 +23,22 @@ fun LotteryGame.rulesLine(): String {
     return "5 of 1–$whiteMax + $bonus 1–$bonusMax"
 }
 
+fun LotteryGame.drawDays(): String {
+    return when (this) {
+        LotteryGame.POWERBALL -> "Mon, Wed, Sat"
+        LotteryGame.MEGA_MILLIONS -> "Tue, Fri"
+        LotteryGame.SUPERLOTTO_PLUS -> "Wed, Sat"
+    }
+}
+
+fun LotteryGame.drawsPerYear(): Int {
+    return when (this) {
+        LotteryGame.POWERBALL -> 156
+        LotteryGame.MEGA_MILLIONS -> 104
+        LotteryGame.SUPERLOTTO_PLUS -> 104
+    }
+}
+
 fun LotteryGame.mark(): String {
     return when (this) {
         LotteryGame.POWERBALL -> "PB"

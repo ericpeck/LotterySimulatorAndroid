@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -183,14 +185,33 @@ fun TicketScreen(
                             MiniBall(ball.toString(), Ink, Background)
                         }
                         MiniBall(entry.numbers[5].toString(), bonusColor, bonusNumberColor)
-                        TextButton(onClick = {
-                            editor = LineEditor(index, entry)
-                            confirmed = false
-                        }) { Text("Edit", color = InkSecondary, style = ButtonLabel) }
-                        TextButton(onClick = {
-                            lines.removeAt(index)
-                            confirmed = false
-                        }) { Text("Remove", color = Loss, style = ButtonLabel) }
+                        Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    editor = LineEditor(index, entry)
+                                    confirmed = false
+                                }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Edit", color = InkSecondary, style = MetaLabel, maxLines = 1, softWrap = false)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    lines.removeAt(index)
+                                    confirmed = false
+                                }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Remove", color = Loss, style = MetaLabel, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }

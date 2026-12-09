@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +96,7 @@ import com.lotterysimulator.ui.theme.Surface
 import com.lotterysimulator.ui.theme.Win
 import com.lotterysimulator.ui.ticket.PickScreen
 import com.lotterysimulator.ui.tierLabel
+import java.util.EnumMap
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -104,6 +106,26 @@ private data class ScoredPick(
     val prize: Long,
     val tier: Int,
 )
+
+internal class GamePicksMap(
+    private val seeder: (LotteryGame) -> List<List<Int>> = ::defaultSingleDrawPicks,
+) {
+    private val byGame = EnumMap<LotteryGame, SnapshotStateList<List<Int>>>(LotteryGame::class.java)
+
+    fun picksFor(game: LotteryGame): SnapshotStateList<List<Int>> {
+        return byGame.getOrPut(game) {
+            mutableStateListOf<List<Int>>().apply {
+                addAll(seeder(game))
+            }
+        }
+    }
+}
+
+private fun defaultSingleDrawPicks(game: LotteryGame): List<List<Int>> {
+    val first = freshQuickPick(game, emptyList())
+    val second = freshQuickPick(game, listOfNotNull(first))
+    return listOfNotNull(first, second)
+}
 
 @Composable
 fun SingleDrawScreen(
@@ -116,7 +138,8 @@ fun SingleDrawScreen(
     var game by remember { mutableStateOf(initialGame) }
     var jackpot by remember { mutableStateOf(initialGame.defaultJackpot) }
     var speed by remember { mutableStateOf(SimSpeed.WATCH) }
-    val picks = remember { mutableStateListOf<List<Int>>() }
+    val picksByGame = remember { GamePicksMap() }
+    val picks = picksByGame.picksFor(game)
     var editing by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var pickNotice by remember { mutableStateOf<String?>(null) }
@@ -162,12 +185,6 @@ fun SingleDrawScreen(
         val settings = SettingsStore(context).load()
         jackpot = settings.jackpot(game)
         speed = settings.speed
-        if (picks.isEmpty()) {
-            val first = freshQuickPick(game, emptyList())
-            val second = freshQuickPick(game, listOfNotNull(first))
-            if (first != null) picks.add(first)
-            if (second != null) picks.add(second)
-        }
     }
 
     fun resetDraw() {
@@ -292,11 +309,7 @@ fun SingleDrawScreen(
                             .clickable(enabled = !drawing) {
                                 if (option != game) {
                                     game = option
-                                    picks.clear()
-                                    val first = freshQuickPick(option, emptyList())
-                                    val second = freshQuickPick(option, listOfNotNull(first))
-                                    if (first != null) picks.add(first)
-                                    if (second != null) picks.add(second)
+                                    pickNotice = null
                                     whiteDrum = DrumSim.settled(
                                         DrumSim.WHITE_RADIUS, DrumSim.WHITE_BALL, DrumSim.WHITE_COUNT, option.whiteMax, Random,
                                     )

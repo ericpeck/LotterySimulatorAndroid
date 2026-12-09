@@ -36,6 +36,7 @@ import com.lotterysimulator.engine.RunSession
 import com.lotterysimulator.engine.estimateJackpotHunt
 import com.lotterysimulator.engine.ScriptedDrawSource
 import com.lotterysimulator.ui.settings.parseJackpotDollars
+import com.lotterysimulator.ui.singledraw.GamePicksMap
 import com.lotterysimulator.ui.singledraw.bowlShadowAlpha
 import com.lotterysimulator.ui.singledraw.winningBalls
 import com.lotterysimulator.ui.wins.WinSourceFilter
@@ -636,5 +637,35 @@ class EngineTest {
         assertTrue(hitSession.hasReachedTarget(WinTarget.ANY_PRIZE))
         assertTrue(hitSession.hasReachedTarget(WinTarget.MATCH_5_OR_BETTER))
         assertFalse(hitSession.hasReachedTarget(WinTarget.JACKPOT))
+    }
+
+    @Test
+    fun singleDrawPreservesPicksPerGameAcrossSwitches() {
+        val store = GamePicksMap()
+        val pbPicks = store.picksFor(LotteryGame.POWERBALL)
+        assertEquals(2, pbPicks.size)
+        val customPb = listOf(3, 12, 24, 41, 68, 19)
+        pbPicks.add(customPb)
+
+        val mmPicks = store.picksFor(LotteryGame.MEGA_MILLIONS)
+        assertEquals(2, mmPicks.size)
+        val customMm = listOf(5, 18, 33, 52, 70, 24)
+        mmPicks[0] = customMm
+
+        val slPicks = store.picksFor(LotteryGame.SUPERLOTTO_PLUS)
+        assertEquals(2, slPicks.size)
+        slPicks.clear()
+
+        // Returning to each game restores its exact lines without overwriting or re-seeding.
+        val pbRestored = store.picksFor(LotteryGame.POWERBALL)
+        assertEquals(3, pbRestored.size)
+        assertEquals(customPb, pbRestored.last())
+
+        val mmRestored = store.picksFor(LotteryGame.MEGA_MILLIONS)
+        assertEquals(2, mmRestored.size)
+        assertEquals(customMm, mmRestored[0])
+
+        val slRestored = store.picksFor(LotteryGame.SUPERLOTTO_PLUS)
+        assertTrue(slRestored.isEmpty())
     }
 }

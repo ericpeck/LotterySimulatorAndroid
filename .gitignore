@@ -12,3 +12,5 @@ local.properties
 *.keystore
 *.p12
 *.pem
+Vault/
+AGENTS.md

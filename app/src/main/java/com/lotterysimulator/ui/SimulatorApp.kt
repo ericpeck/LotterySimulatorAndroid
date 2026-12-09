@@ -81,6 +81,10 @@ fun SimulatorApp(modifier: Modifier = Modifier) {
     val stack = remember { mutableStateListOf<Destination>(Destination.Choose) }
     val current = stack.last()
     BackHandler(enabled = stack.size > 1) {
+        val top = stack.last()
+        if (top is Destination.Live) {
+            top.state.cancelAndStop()
+        }
         stack.removeAt(stack.lastIndex)
     }
     fun openTab(tab: Destination) {

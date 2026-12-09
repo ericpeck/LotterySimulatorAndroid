@@ -4,6 +4,7 @@ import com.lotterysimulator.domain.LotteryGame
 import com.lotterysimulator.domain.MEGA_MILLIONS_ROLL_SEED
 import com.lotterysimulator.domain.NO_PRIZE_TIER
 import com.lotterysimulator.domain.PRIZE_TIER_COUNT
+import com.lotterysimulator.domain.WinTarget
 import com.lotterysimulator.domain.megaMillionsMultiplierSlot
 import com.lotterysimulator.domain.nextMegaMillionsRoll
 import com.lotterysimulator.domain.prizeTierIndex
@@ -70,6 +71,15 @@ class RunSession(
         while (remaining > 0L) {
             playOneDraw()
             remaining -= 1L
+        }
+    }
+
+    /** Zero-allocation check for whether [target] has been reached. */
+    fun hasReachedTarget(target: WinTarget): Boolean {
+        return when (target) {
+            WinTarget.JACKPOT -> tierWins[0] > 0L
+            WinTarget.MATCH_5_OR_BETTER -> tierWins[0] > 0L || tierWins[1] > 0L
+            WinTarget.ANY_PRIZE -> drawsWithAWin > 0L
         }
     }
 

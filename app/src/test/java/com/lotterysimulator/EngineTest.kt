@@ -4,7 +4,10 @@ import com.lotterysimulator.data.runs.toEntity
 import com.lotterysimulator.data.settings.RunLength
 import com.lotterysimulator.data.settings.SimSpeed
 import com.lotterysimulator.ui.run.LiveRunState
+import com.lotterysimulator.ui.run.RunControl
+import com.lotterysimulator.ui.run.SKIP_PUBLISH_INTERVAL_NANOS
 import com.lotterysimulator.ui.run.liveBatchSize
+import com.lotterysimulator.ui.run.shouldPublishBatch
 import com.lotterysimulator.engine.singleDrawReveal
 import com.lotterysimulator.data.settings.SimulatorSettings
 import com.lotterysimulator.domain.LotteryGame
@@ -588,5 +591,50 @@ class EngineTest {
         val quickHundred = buildWinRows(draws, entries, LotteryGame.POWERBALL, 20_000_000L, WinSourceFilter.QUICK_PICKS, minHundred = true)
         assertEquals(1, quickHundred.size)
         assertEquals(2L, quickHundred[0].drawNumber)
+    }
+
+    @Test
+    fun runControlGateAndSkipThrottleWorkWithoutBusyPolling() {
+        // 1. Throttle during Skip to result until interval elapses or run finishes/hits target
+        assertFalse(shouldPublishBatch(skipping = true, targetHit = false, remaining = 100_000L, elapsedSincePublishNanos = 50_000_000L))
+        assertTrue(shouldPublishBatch(skipping = true, targetHit = false, remaining = 100_000L, elapsedSincePublishNanos = SKIP_PUBLISH_INTERVAL_NANOS))
+        assertTrue(shouldPublishBatch(skipping = true, targetHit = true, remaining = 100_000L, elapsedSincePublishNanos = 0L))
+        assertTrue(shouldPublishBatch(skipping = true, targetHit = false, remaining = 0L, elapsedSincePublishNanos = 0L))
+        assertTrue(shouldPublishBatch(skipping = false, targetHit = false, remaining = 100_000L, elapsedSincePublishNanos = 0L))
+
+        // 2. Suspending RunControl gate pauses on user pause or app backgrounding (even while skipping)
+        assertTrue(RunControl().canProceed)
+        assertFalse(RunControl(userPaused = true).canProceed)
+        assertFalse(RunControl(backgroundPaused = true).canProceed)
+        assertFalse(RunControl(backgroundPaused = true, skipping = true).canProceed)
+        assertTrue(RunControl(userPaused = true, skipping = true).canProceed)
+        assertTrue(RunControl(userPaused = true, backgroundPaused = true, stopped = true).canProceed)
+
+        // 3. Backgrounding preserves user pause on foreground return
+        val line = intArrayOf(1, 2, 3, 4, 5, 6)
+        val state = LiveRunState(LotteryGame.POWERBALL, listOf(line), 20_000_000L, 1_000L)
+        state.setBackgrounded(true)
+        assertFalse(state.control.value.canProceed)
+        state.setBackgrounded(false)
+        assertTrue(state.control.value.canProceed)
+
+        state.pause()
+        state.setBackgrounded(true)
+        state.setBackgrounded(false)
+        assertFalse(state.control.value.canProceed)
+        assertTrue(state.pausedUi)
+
+        // 4. Zero-alloc hasReachedTarget matches WinTarget
+        val hitSession = RunSession(
+            LotteryGame.POWERBALL,
+            20_000_000L,
+            arrayOf(line),
+            ScriptedDrawSource(listOf(intArrayOf(1, 2, 3, 4, 5) to 9)),
+        )
+        assertFalse(hitSession.hasReachedTarget(WinTarget.ANY_PRIZE))
+        hitSession.execute(1L)
+        assertTrue(hitSession.hasReachedTarget(WinTarget.ANY_PRIZE))
+        assertTrue(hitSession.hasReachedTarget(WinTarget.MATCH_5_OR_BETTER))
+        assertFalse(hitSession.hasReachedTarget(WinTarget.JACKPOT))
     }
 }

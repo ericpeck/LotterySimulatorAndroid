@@ -21,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lotterysimulator.data.settings.SettingsStore
 import com.lotterysimulator.data.settings.SimSpeed
 import com.lotterysimulator.domain.LotteryGame
@@ -83,17 +87,20 @@ import com.lotterysimulator.ui.theme.SuperLottoBlue
 import com.lotterysimulator.ui.theme.Surface
 import com.lotterysimulator.ui.theme.Win
 import com.lotterysimulator.ui.tierLabel
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.log10
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val CHUNK = 50_000L
+internal const val SKIP_PUBLISH_INTERVAL_NANOS = 200_000_000L
 
 internal fun liveBatchSize(speed: SimSpeed, remaining: Long, skipping: Boolean, chunk: Long): Long {
     val wanted = when {
@@ -104,13 +111,39 @@ internal fun liveBatchSize(speed: SimSpeed, remaining: Long, skipping: Boolean, 
     return minOf(remaining, wanted)
 }
 
+internal fun shouldPublishBatch(
+    skipping: Boolean,
+    targetHit: Boolean,
+    remaining: Long,
+    elapsedSincePublishNanos: Long,
+    minIntervalNanos: Long = SKIP_PUBLISH_INTERVAL_NANOS,
+): Boolean {
+    if (!skipping || targetHit || remaining <= 0L) {
+        return true
+    }
+    return elapsedSincePublishNanos >= minIntervalNanos
+}
+
+internal data class RunControl(
+    val userPaused: Boolean = false,
+    val backgroundPaused: Boolean = false,
+    val stopped: Boolean = false,
+    val skipping: Boolean = false,
+) {
+    /**
+     * Simulation may step when stopped (to exit immediately) or when in foreground
+     * and not user-paused (unless skipping to result).
+     */
+    val canProceed: Boolean
+        get() = stopped || (!backgroundPaused && (!userPaused || skipping))
+}
+
 class LiveStats(
     val drawCount: Long = 0L,
     val spent: Long = 0L,
     val totalPayout: Long = 0L,
     val tierWins: List<Long> = List(PRIZE_TIER_COUNT) { 0L },
     val tierPayouts: List<Long> = List(PRIZE_TIER_COUNT) { 0L },
-    val chart: List<Long> = emptyList(),
 )
 
 /**
@@ -136,9 +169,7 @@ class LiveRunState(
         source = source,
         lineIsQuickPick = lineIsQuickPick,
     )
-    internal val stop = AtomicBoolean(false)
-    internal val paused = AtomicBoolean(false)
-    internal val skip = AtomicBoolean(false)
+    internal val control = MutableStateFlow(RunControl())
     internal val speedHolder = arrayOf(SimSpeed.WATCH)
     internal var speedInitialized = false
     internal var activeJob: Job? = null
@@ -161,17 +192,33 @@ class LiveRunState(
 
     fun pause() {
         pausedUi = true
-        paused.set(true)
+        control.update { it.copy(userPaused = true, skipping = false) }
     }
 
     fun resumeFlag() {
         pausedUi = false
-        paused.set(false)
-        skip.set(false)
+        control.update { it.copy(userPaused = false, skipping = false) }
+    }
+
+    fun requestSkip() {
+        pausedUi = false
+        control.update { it.copy(skipping = true, userPaused = false) }
+    }
+
+    fun requestStop() {
+        control.update { it.copy(stopped = true) }
+    }
+
+    fun setBackgrounded(backgrounded: Boolean) {
+        control.update { it.copy(backgroundPaused = backgrounded) }
+    }
+
+    fun resetForLaunch() {
+        control.update { it.copy(stopped = false) }
     }
 
     fun cancelAndStop() {
-        stop.set(true)
+        control.update { it.copy(stopped = true) }
         activeJob?.cancel()
         activeJob = null
     }
@@ -179,7 +226,7 @@ class LiveRunState(
     fun remainingDraws(): Long {
         return synchronized(sessionLock) {
             if (winTarget != null) {
-                if (winTarget.reached(session.totals().tierWins)) 0L else Long.MAX_VALUE
+                if (session.hasReachedTarget(winTarget)) 0L else Long.MAX_VALUE
             } else {
                 (maxDraws - session.drawCount).coerceAtLeast(0L)
             }
@@ -200,12 +247,10 @@ class LiveRunState(
 
     fun syncFromSession() {
         val totals: RunTotals
-        val payouts: List<Long>
         val latest: DrawnResult?
         val topWins: List<RecordedDraw>
         synchronized(sessionLock) {
             totals = session.totals()
-            payouts = session.recentPayouts().toList()
             latest = session.latestDraw()
             topWins = session.bestWins()
         }
@@ -215,7 +260,6 @@ class LiveRunState(
             totalPayout = totals.totalPayout,
             tierWins = totals.tierWins,
             tierPayouts = totals.tierPayouts,
-            chart = payouts,
         )
         lastDraw = latest
         best = topWins
@@ -238,6 +282,7 @@ fun LiveRunScreen(
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val estimate = remember(game, lines.size, winTarget) {
         estimateJackpotHunt(
             game,
@@ -247,6 +292,22 @@ fun LiveRunScreen(
     }
     val canDrawOne = !state.started && !state.animating && !state.finished && !state.askHunt &&
         (watchMode || winTarget != null || state.stats.drawCount < maxDraws)
+
+    // Auto-pause the simulation loop when the app moves to background, and resume on foreground.
+    DisposableEffect(lifecycleOwner, state) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> state.setBackgrounded(true)
+                Lifecycle.Event.ON_START -> state.setBackgrounded(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            state.setBackgrounded(false)
+        }
+    }
 
     LaunchedEffect(state) {
         state.syncFromSession()
@@ -298,7 +359,7 @@ fun LiveRunScreen(
         if (state.activeJob?.isActive == true || state.finished) {
             return
         }
-        state.stop.set(false)
+        state.resetForLaunch()
         state.started = true
         var remaining = state.remainingDraws()
         if (remaining == 0L) {
@@ -307,32 +368,38 @@ fun LiveRunScreen(
         }
         state.syncFromSession()
         val launched = scope.launch(Dispatchers.Default) {
+            var lastPublishNanos = System.nanoTime()
             try {
-                while (remaining > 0L && !state.stop.get() && isActive) {
-                    while (state.paused.get() && !state.stop.get() && !state.skip.get() && isActive) {
-                        delay(50)
-                    }
-                    if (state.stop.get() || !isActive) {
+                while (remaining > 0L && isActive) {
+                    // Suspend cleanly with zero wakeups while user-paused or app-backgrounded.
+                    val gate = state.control.first { it.canProceed }
+                    if (gate.stopped || !isActive) {
                         break
                     }
+                    val skipping = gate.skipping
                     val speed = state.speedHolder[0]
-                    val step = liveBatchSize(speed, remaining, state.skip.get(), CHUNK)
+                    val step = liveBatchSize(speed, remaining, skipping, CHUNK)
                     val targetHit = synchronized(state.sessionLock) {
                         state.session.execute(step)
-                        winTarget?.reached(state.session.totals().tierWins) == true
+                        winTarget != null && state.session.hasReachedTarget(winTarget)
                     }
                     remaining -= step
-                    withContext(Dispatchers.Main) {
-                        state.syncFromSession()
+                    val now = System.nanoTime()
+                    val currentSkipping = state.control.value.skipping
+                    if (shouldPublishBatch(currentSkipping, targetHit, remaining, now - lastPublishNanos)) {
+                        lastPublishNanos = now
+                        withContext(Dispatchers.Main) {
+                            state.syncFromSession()
+                        }
                     }
                     if (targetHit) {
                         break
                     }
-                    if (!state.skip.get() && speed == SimSpeed.WATCH) {
+                    if (!currentSkipping && speed == SimSpeed.WATCH) {
                         delay(1_000)
-                    } else if (!state.skip.get() && speed == SimSpeed.FAST) {
+                    } else if (!currentSkipping && speed == SimSpeed.FAST) {
                         delay(1_000)
-                    } else if (!state.skip.get()) {
+                    } else if (!currentSkipping) {
                         delay(200)
                     }
                 }
@@ -672,9 +739,7 @@ fun LiveRunScreen(
                     PrimaryButton(
                         text = "Skip to result",
                         onClick = {
-                            state.skip.set(true)
-                            state.paused.set(false)
-                            state.pausedUi = false
+                            state.requestSkip()
                             if (state.activeJob?.isActive != true) {
                                 launchRun()
                             }
@@ -686,7 +751,7 @@ fun LiveRunScreen(
                 SecondaryButton(
                     text = "Stop",
                     onClick = {
-                        state.stop.set(true)
+                        state.requestStop()
                         if (state.activeJob?.isActive != true) {
                             finishRun()
                         }

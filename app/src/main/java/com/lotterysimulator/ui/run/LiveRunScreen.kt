@@ -52,6 +52,7 @@ import com.lotterysimulator.engine.DrawnResult
 import com.lotterysimulator.engine.RandomDrawSource
 import com.lotterysimulator.engine.RecordedDraw
 import com.lotterysimulator.engine.RunSession
+import com.lotterysimulator.engine.RunSnapshot
 import com.lotterysimulator.engine.RunTotals
 import com.lotterysimulator.engine.estimateJackpotHunt
 import com.lotterysimulator.engine.singleDrawReveal
@@ -61,6 +62,7 @@ import com.lotterysimulator.ui.bonusName
 import com.lotterysimulator.ui.displayName
 import com.lotterysimulator.ui.formatCount
 import com.lotterysimulator.ui.formatDuration
+import com.lotterysimulator.ui.formatExactDollars
 import com.lotterysimulator.ui.formatMoney
 import com.lotterysimulator.ui.mark
 import com.lotterysimulator.ui.theme.Accent
@@ -138,12 +140,19 @@ internal data class RunControl(
         get() = stopped || (!backgroundPaused && (!userPaused || skipping))
 }
 
+data class WinsSnapshot(
+    val hallOfFame: List<RecordedDraw>,
+    val recentWins: List<RecordedDraw>,
+    val totals: RunTotals,
+)
+
 class LiveStats(
     val drawCount: Long = 0L,
     val spent: Long = 0L,
     val totalPayout: Long = 0L,
     val tierWins: List<Long> = List(PRIZE_TIER_COUNT) { 0L },
     val tierPayouts: List<Long> = List(PRIZE_TIER_COUNT) { 0L },
+    val currentJackpot: Long = 0L,
 )
 
 /**
@@ -160,6 +169,7 @@ class LiveRunState(
     val watchMode: Boolean = false,
     source: DrawSource = RandomDrawSource(game.whiteMax, game.bonusMax, Random),
     val lineIsQuickPick: BooleanArray = BooleanArray(lines.size) { false },
+    val fluctuatingJackpot: Boolean = true,
 ) {
     internal val sessionLock = Any()
     internal val session = RunSession(
@@ -168,6 +178,7 @@ class LiveRunState(
         lines = lines.toTypedArray(),
         source = source,
         lineIsQuickPick = lineIsQuickPick,
+        fluctuatingJackpot = fluctuatingJackpot,
     )
     internal val control = MutableStateFlow(RunControl())
     internal val speedHolder = arrayOf(SimSpeed.WATCH)
@@ -179,7 +190,7 @@ class LiveRunState(
     var pausedUi by mutableStateOf(false)
     var askHunt by mutableStateOf(winTarget != null)
     var finished by mutableStateOf(false)
-    var stats by mutableStateOf(LiveStats())
+    var stats by mutableStateOf(LiveStats(currentJackpot = jackpot))
     var lastDraw by mutableStateOf<DrawnResult?>(null)
     var best by mutableStateOf<List<RecordedDraw>>(emptyList())
     internal var reveal by mutableStateOf<BallReveal?>(null)
@@ -233,15 +244,25 @@ class LiveRunState(
         }
     }
 
-    fun snapshotWins(): Pair<List<RecordedDraw>, RunTotals> {
+    fun snapshotWins(): WinsSnapshot {
         return synchronized(sessionLock) {
-            session.recentDraws() to session.totals()
+            WinsSnapshot(
+                hallOfFame = session.hallOfFameWins(),
+                recentWins = session.recentWins(),
+                totals = session.totals(),
+            )
         }
     }
 
     fun snapshotTotals(): RunTotals {
         return synchronized(sessionLock) {
             session.totals()
+        }
+    }
+
+    fun buildRunSnapshot(): RunSnapshot {
+        return synchronized(sessionLock) {
+            session.buildSnapshot()
         }
     }
 
@@ -260,6 +281,7 @@ class LiveRunState(
             totalPayout = totals.totalPayout,
             tierWins = totals.tierWins,
             tierPayouts = totals.tierPayouts,
+            currentJackpot = totals.finalJackpot,
         )
         lastDraw = latest
         best = topWins
@@ -270,8 +292,8 @@ class LiveRunState(
 fun LiveRunScreen(
     state: LiveRunState,
     onBack: () -> Unit,
-    onFinished: (RunTotals) -> Unit,
-    onSeeWins: (List<RecordedDraw>, RunTotals) -> Unit = { _, _ -> },
+    onFinished: (RunTotals, RunSnapshot) -> Unit,
+    onSeeWins: (WinsSnapshot) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val game = state.game
@@ -325,7 +347,7 @@ fun LiveRunScreen(
         state.syncFromSession()
         state.finished = true
         state.pausedUi = false
-        onFinished(state.snapshotTotals())
+        onFinished(state.snapshotTotals(), state.buildRunSnapshot())
     }
 
     fun drawOne() {
@@ -464,7 +486,11 @@ fun LiveRunScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -477,7 +503,31 @@ fun LiveRunScreen(
             ) {
                 Text("×", color = Ink, style = ScreenTitle)
             }
-            Text(if (watchMode) "Watch a single draw" else "Live simulation", color = Ink, style = ScreenTitle)
+            Text(
+                if (watchMode) "Watch a single draw" else "Live simulation",
+                color = Ink,
+                style = ScreenTitle,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Surface)
+                    .border(1.dp, Border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text("Jackpot", color = InkMuted, style = Caption)
+                Text(
+                    formatExactDollars(stats.currentJackpot),
+                    color = Accent,
+                    style = MetaLabel,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
         Text(
             if (watchMode) {
@@ -631,8 +681,7 @@ fun LiveRunScreen(
                         if (state.started && !state.finished) {
                             state.pause()
                         }
-                        val (draws, totals) = state.snapshotWins()
-                        onSeeWins(draws, totals)
+                        onSeeWins(state.snapshotWins())
                     },
                 )
             }

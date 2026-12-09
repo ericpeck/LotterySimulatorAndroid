@@ -33,4 +33,5 @@ data class SavedRunEntity(
     val drawsWithAWin: Long,
     val longestDrySpell: Long,
     val savedAtEpochMillis: Long,
+    val snapshotBlob: String = "",
 )

@@ -18,6 +18,11 @@ fun formatMoney(amount: Long): String {
 
 fun formatCount(value: Long): String = String.format(Locale.US, "%,d", value)
 
+fun formatExactDollars(amount: Long): String {
+    val sign = if (amount < 0L) "−" else ""
+    return "$sign$${formatCount(abs(amount))}"
+}
+
 fun formatDuration(seconds: Double): String {
     if (seconds < 90.0) {
         return "${seconds.roundToInt()} seconds"

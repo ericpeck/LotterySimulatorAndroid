@@ -3,6 +3,7 @@ package com.lotterysimulator.ui.analysis
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,10 +41,14 @@ import androidx.compose.ui.unit.sp
 import com.lotterysimulator.domain.LotteryGame
 import com.lotterysimulator.domain.overallOdds
 import com.lotterysimulator.domain.tierOdds
+import com.lotterysimulator.engine.CurvePoint
+import com.lotterysimulator.engine.RecordedDraw
+import com.lotterysimulator.engine.RunSnapshot
 import com.lotterysimulator.engine.RunTotals
 import com.lotterysimulator.ui.BackChevronButton
 import com.lotterysimulator.ui.formatCount
 import com.lotterysimulator.ui.formatMoney
+import com.lotterysimulator.ui.tierLabel
 import com.lotterysimulator.ui.theme.Accent
 import com.lotterysimulator.ui.theme.Background
 import com.lotterysimulator.ui.theme.Border
@@ -83,7 +88,10 @@ private val BarTrackFill = Color(0xFF1A2234)
 fun AnalysisScreen(
     totals: RunTotals,
     samples: List<Long>,
+    snapshot: RunSnapshot? = null,
+    hallOfFameWins: List<RecordedDraw> = snapshot?.topWins.orEmpty(),
     title: String? = null,
+    onSeeTopWins: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -96,7 +104,8 @@ fun AnalysisScreen(
     val jackpotHit = totals.tierWins[0] > 0L
     val periodText = formatSpan(totals.drawCount, perYear)
     val subPrefix = if (jackpotHit) "Until jackpot · " else ""
-    val milestones = buildMilestones(totals, playsPerDraw, perYear)
+    val milestones = buildMilestones(totals, playsPerDraw, perYear, hallOfFameWins, snapshot?.firstReached)
+    val tenthBuckets = rememberTenthBuckets(snapshot, samples)
 
     Column(
         modifier = modifier
@@ -169,6 +178,9 @@ fun AnalysisScreen(
                 MoneyOverTimeChart(
                     totals = totals,
                     samples = samples,
+                    curvePoints = snapshot?.curve.orEmpty(),
+                    bigWinPositions = snapshot?.bigWinPositions.orEmpty(),
+                    hallOfFameWins = hallOfFameWins,
                     perYear = perYear,
                     jackpotHit = jackpotHit,
                 )
@@ -222,9 +234,9 @@ fun AnalysisScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Won back in each tenth of the run", color = Ink, style = SectionTitle.copy(fontSize = 20.sp))
-                if (samples.isNotEmpty()) {
+                if (tenthBuckets.isNotEmpty()) {
                     TenthBars(
-                        samples = samples,
+                        sums = tenthBuckets,
                         draws = totals.drawCount,
                         playsPerDraw = playsPerDraw,
                         ticketPrice = totals.game.ticketPrice,
@@ -232,10 +244,59 @@ fun AnalysisScreen(
                     )
                 } else {
                     Text(
-                        "Saved runs store aggregate totals rather than per-draw slices. Total won back across ${formatCount(totals.drawCount)} draws: ${formatMoney(totals.totalPayout)}.",
+                        "Saved runs before snapshots store aggregate totals only. Total won back across ${formatCount(totals.drawCount)} draws: ${formatMoney(totals.totalPayout)}.",
                         color = InkSecondary,
                         style = Meta.copy(fontSize = 14.sp, lineHeight = 20.sp),
                     )
+                }
+            }
+
+            if (hallOfFameWins.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Surface)
+                        .border(1.dp, Border, RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Biggest wins", color = Ink, style = SectionTitle.copy(fontSize = 20.sp))
+                        if (onSeeTopWins != null) {
+                            Text(
+                                "See all (${hallOfFameWins.size})",
+                                color = Accent,
+                                style = MetaLabel.copy(fontSize = 14.sp),
+                                modifier = Modifier.clickable(onClick = onSeeTopWins),
+                            )
+                        }
+                    }
+                    hallOfFameWins.take(3).forEach { win ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(totals.game.tierLabel(win.topTier), color = Ink, style = MetaLabel.copy(fontSize = 15.sp))
+                                Text(
+                                    "Draw ${formatCount(win.drawNumber)} · ${if (win.isQuickPick) "Quick pick" else "My line"}",
+                                    color = InkMuted,
+                                    style = Meta.copy(fontSize = 13.sp),
+                                )
+                            }
+                            Text(
+                                formatMoney(win.payout),
+                                color = if (win.payout >= 100L) Accent else Win,
+                                style = InlineNumber.copy(fontSize = 18.sp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -280,10 +341,27 @@ private data class PrizeMilestone(
     val barFraction: Float,
 )
 
+private fun rememberTenthBuckets(snapshot: RunSnapshot?, samples: List<Long>): List<Long> {
+    if (snapshot != null && snapshot.tenths.isNotEmpty()) {
+        return snapshot.tenths
+    }
+    if (samples.isEmpty()) {
+        return emptyList()
+    }
+    val tenths = 10
+    val slice = (samples.size / tenths).coerceAtLeast(1)
+    return List(tenths) { index ->
+        val start = index * slice
+        if (start >= samples.size) 0L else samples.drop(start).take(slice).sum()
+    }
+}
+
 private fun buildMilestones(
     totals: RunTotals,
     playsPerDraw: Long,
     perYear: Double,
+    hallOfFameWins: List<RecordedDraw> = emptyList(),
+    savedFirstReached: List<Long>? = null,
 ): List<PrizeMilestone> {
     val game = totals.game
     val odds = game.tierOdds()
@@ -318,20 +396,26 @@ private fun buildMilestones(
 
     val maxLog = log10(totals.drawCount.toDouble() + 1.0).coerceAtLeast(1.0)
     return defs.mapIndexed { idx, (label, tiers, prob) ->
+        val savedFirst = savedFirstReached?.getOrNull(idx)?.takeIf { it > 0L }
         val hits = tiers.sumOf { totals.tierWins[it] }
-        val reached = hits > 0L
+        val reached = savedFirst != null || hits > 0L
         val isJackpot = idx == 4
         if (reached) {
+            val tierSet = tiers.toSet()
+            val earliestRecorded = savedFirst ?: hallOfFameWins
+                .asSequence()
+                .filter { it.topTier in tierSet }
+                .minOfOrNull { it.drawNumber }
+            val drawPos = earliestRecorded ?: if (isJackpot) totals.drawCount else expectedDraws(prob).coerceAtMost(totals.drawCount.coerceAtLeast(1L))
             val fraction = if (isJackpot) {
                 1f
             } else {
-                val typical = expectedDraws(prob).coerceAtMost(totals.drawCount.coerceAtLeast(1L))
-                (log10(typical.toDouble() + 1.0) / maxLog).toFloat().coerceIn(0.06f, 0.92f)
+                (log10(drawPos.toDouble() + 1.0) / maxLog).toFloat().coerceIn(0.06f, 0.92f)
             }
-            val detail = if (isJackpot) {
-                "draw ${formatCount(totals.drawCount)} · ${formatSpan(totals.drawCount, perYear)}"
-            } else {
-                "${formatCount(hits)} ${if (hits == 1L) "hit" else "hits"} in this run"
+            val detail = when {
+                earliestRecorded != null -> "draw ${formatCount(earliestRecorded)} · ${formatSpan(earliestRecorded, perYear)}"
+                isJackpot -> "draw ${formatCount(totals.drawCount)} · ${formatSpan(totals.drawCount, perYear)}"
+                else -> "${formatCount(hits)} ${if (hits == 1L) "hit" else "hits"} in this run"
             }
             PrizeMilestone(label, detail, reached = true, isJackpot = isJackpot, barFraction = fraction)
         } else {
@@ -437,6 +521,9 @@ private fun LegendCard(
 private fun MoneyOverTimeChart(
     totals: RunTotals,
     samples: List<Long>,
+    curvePoints: List<CurvePoint>,
+    bigWinPositions: List<Float>,
+    hallOfFameWins: List<RecordedDraw>,
     perYear: Double,
     jackpotHit: Boolean,
 ) {
@@ -503,7 +590,12 @@ private fun MoneyOverTimeChart(
                         drawLine(GridLineColor, Offset(left, y), Offset(right, y), 1.dp.toPx(), pathEffect = dash)
                     }
 
-                    val wonPoints = if (samples.size >= 2) {
+                    val wonPoints = if (curvePoints.size >= 2 && totals.drawCount > 0L) {
+                        curvePoints.map { pt ->
+                            val f = (pt.draw.toDouble() / totals.drawCount.toDouble()).toFloat().coerceIn(0f, 1f)
+                            Offset(left + f * chartW, yFor(pt.won.toDouble()))
+                        }
+                    } else if (samples.size >= 2) {
                         var running = 0.0
                         val cumulative = samples.map { value ->
                             running += value
@@ -553,6 +645,25 @@ private fun MoneyOverTimeChart(
                         radius = if (jackpotHit) 5.dp.toPx() else 3.5.dp.toPx(),
                         center = wonPoints.last(),
                     )
+                    val tickTop = bottom + 1.dp.toPx()
+                    val tickBottom = (bottom + 9.dp.toPx()).coerceAtMost(size.height)
+                    if (bigWinPositions.isNotEmpty()) {
+                        for (frac in bigWinPositions) {
+                            val x = left + frac.coerceIn(0f, 1f) * chartW
+                            drawLine(Accent, Offset(x, tickTop), Offset(x, tickBottom), 1.5.dp.toPx())
+                        }
+                    } else if (hallOfFameWins.isNotEmpty() && totals.drawCount > 0L) {
+                        val tickThreshold = if (jackpotHit) 1_000_000L else 100L
+                        var plotted = 0
+                        for (win in hallOfFameWins) {
+                            if (win.payout < tickThreshold) continue
+                            val frac = (win.drawNumber.toDouble() / totals.drawCount.toDouble()).toFloat().coerceIn(0f, 1f)
+                            val x = left + frac * chartW
+                            drawLine(Accent, Offset(x, tickTop), Offset(x, tickBottom), 1.5.dp.toPx())
+                            plotted += 1
+                            if (plotted >= 120) break
+                        }
+                    }
                 }
 
                 Box(
@@ -605,18 +716,12 @@ private fun MoneyOverTimeChart(
 
 @Composable
 private fun TenthBars(
-    samples: List<Long>,
+    sums: List<Long>,
     draws: Long,
     playsPerDraw: Long,
     ticketPrice: Long,
     perYear: Double,
 ) {
-    val tenths = 10
-    val slice = (samples.size / tenths).coerceAtLeast(1)
-    val sums = List(tenths) { index ->
-        val start = index * slice
-        if (start >= samples.size) 0L else samples.drop(start).take(slice).sum()
-    }
     val peak = sums.maxOrNull()?.coerceAtLeast(1L) ?: 1L
     val peakIndex = sums.indexOf(sums.maxOrNull() ?: 0L)
     Row(

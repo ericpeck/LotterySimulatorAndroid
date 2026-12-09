@@ -2,6 +2,8 @@ package com.lotterysimulator.ui
 
 import com.lotterysimulator.data.runs.SavedRunEntity
 import com.lotterysimulator.domain.LotteryGame
+import com.lotterysimulator.engine.RunSnapshot
+import com.lotterysimulator.engine.RunSnapshotCodec
 import com.lotterysimulator.engine.RunTotals
 
 data class RunSummary(
@@ -15,9 +17,11 @@ data class RunSummary(
     val drawsWithAWin: Long,
     val longestDrySpell: Long,
     val savedName: String? = null,
+    val snapshot: RunSnapshot? = null,
+    val finalJackpot: Long = jackpot,
 )
 
-fun RunTotals.toSummary(): RunSummary {
+fun RunTotals.toSummary(snapshot: RunSnapshot? = null): RunSummary {
     return RunSummary(
         game = game,
         jackpot = jackpot,
@@ -28,6 +32,8 @@ fun RunTotals.toSummary(): RunSummary {
         tierPayouts = tierPayouts,
         drawsWithAWin = drawsWithAWin,
         longestDrySpell = longestDrySpell,
+        snapshot = snapshot,
+        finalJackpot = finalJackpot,
     )
 }
 
@@ -42,10 +48,13 @@ fun RunSummary.toTotals(): RunTotals {
         tierPayouts = tierPayouts,
         drawsWithAWin = drawsWithAWin,
         longestDrySpell = longestDrySpell,
+        finalJackpot = finalJackpot,
     )
 }
 
 fun SavedRunEntity.toSummary(): RunSummary {
+    val decoded = RunSnapshotCodec.decode(snapshotBlob)
+    val restoredFinalJackpot = decoded?.finalJackpot?.takeIf { it >= 0L } ?: jackpotUsed
     return RunSummary(
         game = LotteryGame.valueOf(game),
         jackpot = jackpotUsed,
@@ -77,5 +86,7 @@ fun SavedRunEntity.toSummary(): RunSummary {
         drawsWithAWin = drawsWithAWin,
         longestDrySpell = longestDrySpell,
         savedName = name,
+        snapshot = decoded,
+        finalJackpot = restoredFinalJackpot,
     )
 }

@@ -78,7 +78,7 @@ fun SaveRunScreen(
             style = TableText,
         )
         Text(
-            "Only the totals are stored. Individual draws stay off the device.",
+            "Saves your totals, curve samples, milestones, ticket lines, and top wins (~6 KB per run).",
             color = InkMuted,
             style = Meta,
         )
@@ -112,7 +112,7 @@ fun SaveRunScreen(
                     saving = true
                     scope.launch {
                         val id = withContext(Dispatchers.IO) {
-                            repository.save(summary.toTotals(), name.trim())
+                            repository.save(summary.toTotals(), name.trim(), snapshot = summary.snapshot)
                         }
                         message = "Saved. This run is number $id in History."
                         saving = false

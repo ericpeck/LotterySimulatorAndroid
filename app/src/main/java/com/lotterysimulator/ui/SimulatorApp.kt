@@ -68,7 +68,8 @@ private sealed interface Destination {
     data class SingleDraw(val game: LotteryGame) : Destination
     data class Wins(
         val game: LotteryGame,
-        val draws: List<RecordedDraw>,
+        val hallOfFameDraws: List<RecordedDraw>,
+        val recentDraws: List<RecordedDraw>,
         val totals: RunTotals,
         val entries: List<TicketEntry>,
     ) : Destination
@@ -143,12 +144,20 @@ fun SimulatorApp(modifier: Modifier = Modifier) {
             state = current.state,
             onBack = { stack.removeAt(stack.lastIndex) },
             modifier = modifier,
-            onSeeWins = { draws, totals ->
-                stack.add(Destination.Wins(current.game, draws, totals, current.entries))
+            onSeeWins = { snapshot ->
+                stack.add(
+                    Destination.Wins(
+                        game = current.game,
+                        hallOfFameDraws = snapshot.hallOfFame,
+                        recentDraws = snapshot.recentWins,
+                        totals = snapshot.totals,
+                        entries = current.entries,
+                    ),
+                )
             },
-            onFinished = { totals ->
+            onFinished = { totals, snapshot ->
                 stack[stack.lastIndex] = Destination.Results(
-                    summary = totals.toSummary(),
+                    summary = totals.toSummary(snapshot),
                     alreadySaved = false,
                     entries = current.entries,
                     maxDraws = current.maxDraws,
@@ -202,7 +211,8 @@ fun SimulatorApp(modifier: Modifier = Modifier) {
         )
         is Destination.Wins -> WinsScreen(
             game = current.game,
-            draws = current.draws,
+            hallOfFameDraws = current.hallOfFameDraws,
+            recentDraws = current.recentDraws,
             totals = current.totals,
             entries = current.entries,
             onBack = { stack.removeAt(stack.lastIndex) },
@@ -216,7 +226,21 @@ fun SimulatorApp(modifier: Modifier = Modifier) {
         is Destination.Analysis -> AnalysisScreen(
             totals = current.summary.toTotals(),
             samples = current.samples,
+            snapshot = current.summary.snapshot,
             title = current.summary.savedName,
+            onSeeTopWins = current.summary.snapshot?.takeIf { it.topWins.isNotEmpty() }?.let { snap ->
+                {
+                    stack.add(
+                        Destination.Wins(
+                            game = current.summary.game,
+                            hallOfFameDraws = snap.topWins,
+                            recentDraws = snap.topWins,
+                            totals = current.summary.toTotals(),
+                            entries = snap.entries,
+                        ),
+                    )
+                }
+            },
             onBack = { stack.removeAt(stack.lastIndex) },
             modifier = modifier,
         )
@@ -227,25 +251,37 @@ fun SimulatorApp(modifier: Modifier = Modifier) {
                 stack.add(Destination.Analysis(entity.toSummary()))
             },
             onOpen = { entity ->
-                stack.add(Destination.Results(entity.toSummary(), alreadySaved = true))
-            },
-            onReplay = { entity ->
-                val game = runCatching { LotteryGame.valueOf(entity.game) }
-                    .getOrDefault(LotteryGame.POWERBALL)
-                val targetLines = estimatedPlaysPerDraw(entity, game).coerceIn(1L, 10L).toInt()
-                val generated = ArrayList<List<Int>>(targetLines)
-                repeat(targetLines) {
-                    val line = freshQuickPick(game, generated)
-                    if (line != null) {
-                        generated.add(line)
-                    }
-                }
+                val summary = entity.toSummary()
                 stack.add(
-                    Destination.Ticket(
-                        game,
-                        generated.map { TicketEntry(it.toIntArray(), isQuickPick = true) },
+                    Destination.Results(
+                        summary = summary,
+                        alreadySaved = true,
+                        entries = summary.snapshot?.entries.orEmpty(),
                     ),
                 )
+            },
+            onReplay = { entity ->
+                val summary = entity.toSummary()
+                val savedEntries = summary.snapshot?.entries.orEmpty()
+                if (savedEntries.isNotEmpty()) {
+                    stack.add(Destination.Ticket(summary.game, savedEntries.map { it.copy() }))
+                } else {
+                    val game = summary.game
+                    val targetLines = estimatedPlaysPerDraw(entity, game).coerceIn(1L, 10L).toInt()
+                    val generated = ArrayList<List<Int>>(targetLines)
+                    repeat(targetLines) {
+                        val line = freshQuickPick(game, generated)
+                        if (line != null) {
+                            generated.add(line)
+                        }
+                    }
+                    stack.add(
+                        Destination.Ticket(
+                            game,
+                            generated.map { TicketEntry(it.toIntArray(), isQuickPick = true) },
+                        ),
+                    )
+                }
             },
             modifier = modifier,
         )

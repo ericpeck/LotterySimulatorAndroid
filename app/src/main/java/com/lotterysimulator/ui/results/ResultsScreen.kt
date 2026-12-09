@@ -34,6 +34,7 @@ import com.lotterysimulator.ui.RunSummary
 import com.lotterysimulator.ui.SecondaryButton
 import com.lotterysimulator.ui.displayName
 import com.lotterysimulator.ui.formatCount
+import com.lotterysimulator.ui.formatExactDollars
 import com.lotterysimulator.ui.formatMoney
 import com.lotterysimulator.ui.theme.Accent
 import com.lotterysimulator.ui.theme.Background
@@ -117,7 +118,10 @@ fun ResultsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Metric("Spent", formatMoney(summary.spent), Modifier.weight(1f))
                 Metric("Won back", formatMoney(summary.totalPayout), Modifier.weight(1f), Win)
-                Metric("Jackpot used", formatMoney(summary.jackpot), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Metric("Net", formatMoney(net), Modifier.weight(1f), if (net < 0) Loss else Win)
+                Metric("Final jackpot", formatExactDollars(summary.finalJackpot), Modifier.weight(1f), Accent)
             }
             Column(
                 modifier = Modifier

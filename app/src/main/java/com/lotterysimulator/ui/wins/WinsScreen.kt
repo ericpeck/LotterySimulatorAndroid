@@ -67,39 +67,29 @@ private val MissedBonusBorder = Color(0xFF4A2A33)
 @Composable
 fun WinsScreen(
     game: LotteryGame,
-    draws: List<RecordedDraw>,
+    hallOfFameDraws: List<RecordedDraw>,
+    recentDraws: List<RecordedDraw>,
     totals: RunTotals,
     entries: List<TicketEntry>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var sort by remember { mutableStateOf(WinSort.LATEST) }
+    var sort by remember { mutableStateOf(WinSort.BIGGEST) }
     var minHundred by remember { mutableStateOf(false) }
     var sourceFilter by remember { mutableStateOf(WinSourceFilter.ALL) }
     var shown by remember { mutableIntStateOf(40) }
 
-    val thresholdWins = remember(draws, entries, minHundred, game, totals.jackpot) {
-        buildWinRows(
-            draws = draws,
-            entries = entries,
-            game = game,
-            jackpot = totals.jackpot,
-            sourceFilter = WinSourceFilter.ALL,
-            minHundred = minHundred,
-        )
+    val activeSource = if (sort == WinSort.BIGGEST) {
+        hallOfFameDraws
+    } else {
+        recentDraws.ifEmpty { hallOfFameDraws }
     }
-    val myLineCount = remember(draws, entries, minHundred, game, totals.jackpot) {
-        buildWinRows(draws, entries, game, totals.jackpot, WinSourceFilter.MY_LINES, minHundred).size
+
+    val (myLineCount, quickPickCount) = remember(activeSource, entries, minHundred, game, totals.jackpot) {
+        countWinSources(activeSource, entries, game, totals.jackpot, minHundred)
     }
-    val quickPickCount = remember(draws, entries, minHundred, game, totals.jackpot) {
-        buildWinRows(draws, entries, game, totals.jackpot, WinSourceFilter.QUICK_PICKS, minHundred).size
-    }
-    val rows = remember(draws, entries, sort, minHundred, sourceFilter, game, totals.jackpot) {
-        val matched = if (sourceFilter == WinSourceFilter.ALL) {
-            thresholdWins
-        } else {
-            buildWinRows(draws, entries, game, totals.jackpot, sourceFilter, minHundred)
-        }
+    val rows = remember(activeSource, entries, sort, minHundred, sourceFilter, game, totals.jackpot) {
+        val matched = buildWinRows(activeSource, entries, game, totals.jackpot, sourceFilter, minHundred)
         if (sort == WinSort.BIGGEST) {
             matched.sortedWith(compareByDescending<WinRow> { it.payout }.thenByDescending { it.drawNumber })
         } else {
@@ -180,11 +170,8 @@ fun WinsScreen(
             )
         }
         Text(
-            if (minHundred) {
-                "$100+ wins: ${formatCount(myLineCount.toLong())} My lines · ${formatCount(quickPickCount.toLong())} Quick picks"
-            } else {
-                "Recent wins: ${formatCount(myLineCount.toLong())} My lines · ${formatCount(quickPickCount.toLong())} Quick picks"
-            },
+            valPrefix(sort, minHundred) +
+                "${formatCount(myLineCount.toLong())} My lines · ${formatCount(quickPickCount.toLong())} Quick picks",
             color = InkMuted,
             style = Caption,
         )
@@ -323,6 +310,76 @@ private fun MiniBall(
     }
 }
 
+private fun valPrefix(sort: WinSort, minHundred: Boolean): String {
+    return when {
+        sort == WinSort.BIGGEST && minHundred -> "Top $100+ wins: "
+        sort == WinSort.BIGGEST -> "Top wins: "
+        minHundred -> "Recent $100+ wins: "
+        else -> "Latest wins: "
+    }
+}
+
+private fun countWinSources(
+    draws: List<RecordedDraw>,
+    entries: List<TicketEntry>,
+    game: LotteryGame,
+    jackpot: Long,
+    minHundred: Boolean,
+): Pair<Int, Int> {
+    var manual = 0
+    var quick = 0
+    if (entries.isEmpty()) {
+        for (draw in draws) {
+            if (draw.payout <= 0L) continue
+            if (minHundred && draw.payout < 100L) continue
+            if (draw.isQuickPick) quick += 1 else manual += 1
+        }
+        return manual to quick
+    }
+    for (draw in draws) {
+        if (draw.payout <= 0L) continue
+        val drawnWhites = draw.whites
+        var bestManualTier = Int.MAX_VALUE
+        var bestQuickTier = Int.MAX_VALUE
+        for (index in entries.indices) {
+            val entry = entries[index]
+            val nums = entry.numbers
+            if (nums.size < 6) continue
+            var matches = 0
+            for (k in 0 until 5) {
+                val target = nums[k]
+                if (drawnWhites[0] == target ||
+                    drawnWhites[1] == target ||
+                    drawnWhites[2] == target ||
+                    drawnWhites[3] == target ||
+                    drawnWhites[4] == target
+                ) {
+                    matches += 1
+                }
+            }
+            val tier = prizeTierIndex(matches, nums[5] == draw.bonus)
+            if (tier != NO_PRIZE_TIER) {
+                if (entry.isQuickPick) {
+                    if (tier < bestQuickTier) bestQuickTier = tier
+                } else {
+                    if (tier < bestManualTier) bestManualTier = tier
+                }
+            }
+        }
+        if (bestManualTier != Int.MAX_VALUE) {
+            val isTop = bestManualTier == draw.topTier && !draw.isQuickPick
+            val eff = if (isTop) draw.payout else game.payout(bestManualTier, jackpot)
+            if (!minHundred || eff >= 100L) manual += 1
+        }
+        if (bestQuickTier != Int.MAX_VALUE) {
+            val isTop = bestQuickTier == draw.topTier && draw.isQuickPick
+            val eff = if (isTop) draw.payout else game.payout(bestQuickTier, jackpot)
+            if (!minHundred || eff >= 100L) quick += 1
+        }
+    }
+    return manual to quick
+}
+
 internal data class HighlightedWin(
     val whites: List<Int>,
     val whiteHits: List<Boolean>,
@@ -358,7 +415,7 @@ internal fun buildWinRows(
     val out = ArrayList<WinRow>()
     for (draw in draws) {
         if (draw.payout <= 0L) continue
-        val drawnWhites = draw.whites.toSet()
+        val drawnWhites = draw.whites
         var bestIndex = -1
         var bestTier = Int.MAX_VALUE
         for (index in entries.indices) {
@@ -369,7 +426,15 @@ internal fun buildWinRows(
             if (nums.size < 6) continue
             var matches = 0
             for (k in 0 until 5) {
-                if (nums[k] in drawnWhites) matches += 1
+                val target = nums[k]
+                if (drawnWhites[0] == target ||
+                    drawnWhites[1] == target ||
+                    drawnWhites[2] == target ||
+                    drawnWhites[3] == target ||
+                    drawnWhites[4] == target
+                ) {
+                    matches += 1
+                }
             }
             val tier = prizeTierIndex(matches, nums[5] == draw.bonus)
             if (tier != NO_PRIZE_TIER && tier < bestTier) {
@@ -421,7 +486,13 @@ internal fun buildWinRows(
                 sourceLabel = label,
                 play = HighlightedWin(
                     whites = ordered,
-                    whiteHits = ordered.map { it in drawnWhites },
+                    whiteHits = ordered.map { ball ->
+                        drawnWhites[0] == ball ||
+                            drawnWhites[1] == ball ||
+                            drawnWhites[2] == ball ||
+                            drawnWhites[3] == ball ||
+                            drawnWhites[4] == ball
+                    },
                     bonus = bestEntry.numbers[5],
                     bonusHit = bestEntry.numbers[5] == draw.bonus,
                 ),

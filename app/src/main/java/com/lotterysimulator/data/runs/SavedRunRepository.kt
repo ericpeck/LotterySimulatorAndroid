@@ -1,6 +1,8 @@
 package com.lotterysimulator.data.runs
 
 import com.lotterysimulator.domain.PRIZE_TIER_COUNT
+import com.lotterysimulator.engine.RunSnapshot
+import com.lotterysimulator.engine.RunSnapshotCodec
 import com.lotterysimulator.engine.RunTotals
 import kotlinx.coroutines.flow.Flow
 
@@ -25,12 +27,17 @@ class SavedRunRepository(
         totals: RunTotals,
         name: String,
         savedAtEpochMillis: Long = System.currentTimeMillis(),
+        snapshot: RunSnapshot? = null,
     ): Long {
-        return dao.insert(totals.toEntity(name, savedAtEpochMillis))
+        return dao.insert(totals.toEntity(name, savedAtEpochMillis, snapshot))
     }
 }
 
-fun RunTotals.toEntity(name: String, savedAtEpochMillis: Long): SavedRunEntity {
+fun RunTotals.toEntity(
+    name: String,
+    savedAtEpochMillis: Long,
+    snapshot: RunSnapshot? = null,
+): SavedRunEntity {
     require(tierWins.size == PRIZE_TIER_COUNT)
     require(tierPayouts.size == PRIZE_TIER_COUNT)
     return SavedRunEntity(
@@ -61,5 +68,6 @@ fun RunTotals.toEntity(name: String, savedAtEpochMillis: Long): SavedRunEntity {
         drawsWithAWin = drawsWithAWin,
         longestDrySpell = longestDrySpell,
         savedAtEpochMillis = savedAtEpochMillis,
+        snapshotBlob = snapshot?.let(RunSnapshotCodec::encode).orEmpty(),
     )
 }
